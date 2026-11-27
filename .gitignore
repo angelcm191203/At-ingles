@@ -43,3 +43,7 @@ __screenshots__/
 .DS_Store
 Thumbs.db
 "server/.env" 
+.env
+*.xlsx
+*.xls
+server/index.backup.js
