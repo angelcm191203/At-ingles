@@ -90,9 +90,16 @@
               <button
                 type="button"
                 class="btn-descargar-lista"
+                [disabled]="cargandoLista"
+                (click)="verLista(g.grupo)">
+                Ver lista
+              </button>
+              <button
+                type="button"
+                class="btn-descargar-lista"
                 [disabled]="descargandoGrupo === g.grupo"
-                (click)="descargarListaPdf(g.grupo, { asignatura: g.asignatura, docente: g.docente, horario: g.horario, espacio: g.espacio })">
-                {{ descargandoGrupo === g.grupo ? 'Generando PDF...' : 'Descargar listas' }}
+                (click)="descargarListaExcel(g.grupo)">
+                {{ descargandoGrupo === g.grupo ? 'Generando Excel...' : 'Descargar Excel' }}
               </button>
             </div>
           </article>
@@ -123,14 +130,79 @@
               <button
                 type="button"
                 class="btn-descargar-lista"
+                [disabled]="cargandoLista"
+                (click)="verLista(r.grupo)">
+                Ver lista
+              </button>
+              <button
+                type="button"
+                class="btn-descargar-lista"
                 [disabled]="descargandoGrupo === r.grupo"
-                (click)="descargarListaPdf(r.grupo, { docente: r.docente, horario: r.horario, espacio: r.espacio })">
-                {{ descargandoGrupo === r.grupo ? 'Generando PDF...' : 'Descargar listas' }}
+                (click)="descargarListaExcel(r.grupo)">
+                {{ descargandoGrupo === r.grupo ? 'Generando Excel...' : 'Descargar Excel' }}
               </button>
             </div>
           </article>
         }
       </div>
+    }
+
+    <!-- Lista de alumnos del grupo seleccionado -->
+    @if (listaGrupo) {
+      <section class="lista-panel">
+        <div class="lista-header">
+          <h3>Lista del grupo {{ listaGrupo }}</h3>
+          <div class="lista-acciones">
+            <button
+              type="button"
+              class="btn-descargar-lista"
+              [disabled]="cargandoLista || alumnosLista.length === 0"
+              (click)="descargarListaExcel(listaGrupo)">
+              Descargar Excel
+            </button>
+            <button type="button" class="btn-secundario" (click)="cerrarLista()">Cerrar</button>
+          </div>
+        </div>
+
+        @if (cargandoLista) {
+          <p class="status-text">Cargando lista...</p>
+        }
+        @if (errorLista) {
+          <p class="error-text">{{ errorLista }}</p>
+        }
+
+        @if (!cargandoLista && !errorLista) {
+          @if (alumnosLista.length === 0) {
+            <p class="status-text">Este grupo no tiene alumnos registrados.</p>
+          } @else {
+            <p class="actualizacion">Total de alumnos: {{ alumnosLista.length }}</p>
+            <div class="tabla-wrapper">
+              <table class="tabla-alumnos">
+                <thead>
+                  <tr>
+                    <th>#</th>
+                    <th>División</th>
+                    <th>Grupo</th>
+                    <th>Matrícula</th>
+                    <th>Nombre</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  @for (a of alumnosLista; track $index) {
+                    <tr>
+                      <td>{{ $index + 1 }}</td>
+                      <td>{{ a.division || '-' }}</td>
+                      <td>{{ listaGrupo }}</td>
+                      <td>{{ a.matricula || '-' }}</td>
+                      <td>{{ a.nombre || '-' }}</td>
+                    </tr>
+                  }
+                </tbody>
+              </table>
+            </div>
+          }
+        }
+      </section>
     }
   }
 </div>

@@ -2,8 +2,8 @@ import { Component, OnInit, ChangeDetectorRef } from '@angular/core';
 import { HttpClient, HttpHeaders } from '@angular/common/http';
 import { CommonModule } from '@angular/common';
 import { Router, RouterLink } from '@angular/router';
-import { jsPDF } from 'jspdf';
-import autoTable from 'jspdf-autotable';
+import { Observable, map } from 'rxjs';
+import * as XLSX from 'xlsx';
 
 interface Grupo {
   grupo: string;
@@ -53,8 +53,15 @@ export class Docente implements OnInit {
   error: string = '';
   errorRecurses: string = '';
 
+  // Descarga de Excel
   descargandoGrupo: string = '';
   errorDescarga: string = '';
+
+  // Lista de alumnos en pantalla
+  listaGrupo: string = '';
+  alumnosLista: AlumnoLista[] = [];
+  cargandoLista: boolean = false;
+  errorLista: string = '';
 
   usuario = JSON.parse(localStorage.getItem('usuario') || '{}');
   esAdmin: boolean = this.usuario.rol === 'admin';
@@ -105,14 +112,7 @@ export class Docente implements OnInit {
 
       if (!vistos.has(clave)) {
         vistos.add(clave);
-        unicos.push({
-          grupo,
-          docente,
-          horario,
-          espacio,
-          asignatura,
-          promedio
-        });
+        unicos.push({ grupo, docente, horario, espacio, asignatura, promedio });
       }
     }
 
@@ -224,77 +224,108 @@ export class Docente implements OnInit {
     return 'bajo';
   }
 
-  descargarListaPdf(grupoClave: string, infoExtra?: { asignatura?: string; docente?: string; horario?: string; espacio?: string }): void {
+  // ---------- Lista de alumnos ----------
+
+  private obtenerAlumnos(claveLimpia: string): Observable<AlumnoLista[]> {
+    const token = localStorage.getItem('token') || '';
+    const headers = token ? new HttpHeaders({ Authorization: `Bearer ${token}` }) : undefined;
+
+    return this.http.get<any>(
+      `http://localhost:3000/lista-grupo/${encodeURIComponent(claveLimpia)}`,
+      { headers }
+    ).pipe(
+      map(resp =>
+        (Array.isArray(resp?.alumnos) ? resp.alumnos : [])
+          .slice()
+          .sort((a: AlumnoLista, b: AlumnoLista) =>
+            (a.nombre || '').localeCompare(b.nombre || '', 'es', { sensitivity: 'base' })
+          )
+      )
+    );
+  }
+
+  verLista(grupoClave: string): void {
+    const clave = this.limpiarTexto(grupoClave);
+    if (!clave || this.cargandoLista) return;
+
+    this.listaGrupo = clave;
+    this.alumnosLista = [];
+    this.errorLista = '';
+    this.cargandoLista = true;
+    this.cdr.detectChanges();
+
+    this.obtenerAlumnos(clave).subscribe({
+      next: (alumnos) => {
+        this.alumnosLista = alumnos;
+        this.cargandoLista = false;
+        this.cdr.detectChanges();
+      },
+      error: (err) => {
+        console.error('Error al obtener la lista del grupo:', err);
+        this.errorLista = err.error?.error || 'No se pudo obtener la lista del grupo.';
+        this.cargandoLista = false;
+        this.cdr.detectChanges();
+      }
+    });
+  }
+
+  cerrarLista(): void {
+    this.listaGrupo = '';
+    this.alumnosLista = [];
+    this.errorLista = '';
+    this.cdr.detectChanges();
+  }
+
+  // ---------- Excel ----------
+
+  private generarExcel(alumnos: AlumnoLista[], claveLimpia: string): void {
+    const filas = alumnos.map(a => ({
+      'División': a.division || '-',
+      'Grupo': claveLimpia,
+      'Matrícula': String(a.matricula ?? '-'),
+      'Nombre': a.nombre || '-'
+    }));
+
+    const hoja = XLSX.utils.json_to_sheet(filas, {
+      header: ['División', 'Grupo', 'Matrícula', 'Nombre']
+    });
+    hoja['!cols'] = [{ wch: 25 }, { wch: 12 }, { wch: 15 }, { wch: 40 }];
+
+    const libro = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(libro, hoja, 'Lista');
+
+    const nombreSeguro = claveLimpia.replace(/[\\/:*?"<>|]/g, '_');
+    XLSX.writeFile(libro, `lista_${nombreSeguro}.xlsx`);
+  }
+
+  descargarListaExcel(grupoClave: string): void {
     const claveLimpia = this.limpiarTexto(grupoClave);
     if (!claveLimpia || this.descargandoGrupo) return;
 
     this.errorDescarga = '';
+
+    // Si la lista de este grupo ya está en pantalla, se usa directamente
+    if (this.listaGrupo === claveLimpia && this.alumnosLista.length > 0) {
+      try {
+        this.generarExcel(this.alumnosLista, claveLimpia);
+      } catch (err) {
+        console.error('Error al generar el Excel:', err);
+        this.errorDescarga = 'No se pudo generar el Excel de la lista.';
+      }
+      this.cdr.detectChanges();
+      return;
+    }
+
     this.descargandoGrupo = claveLimpia;
     this.cdr.detectChanges();
 
-    const token = localStorage.getItem('token') || '';
-    const headers = token ? new HttpHeaders({ Authorization: `Bearer ${token}` }) : undefined;
-
-    this.http.get<any>(
-      `http://localhost:3000/lista-grupo/${encodeURIComponent(claveLimpia)}`,
-      { headers }
-    ).subscribe({
-      next: (resp) => {
+    this.obtenerAlumnos(claveLimpia).subscribe({
+      next: (alumnos) => {
         try {
-          const alumnos: AlumnoLista[] = (Array.isArray(resp?.alumnos) ? resp.alumnos : [])
-            .slice()
-            .sort((a: AlumnoLista, b: AlumnoLista) =>
-              (a.nombre || '').localeCompare(b.nombre || '', 'es', { sensitivity: 'base' })
-            );
-
-          const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'letter' });
-
-          doc.setFont('helvetica', 'bold');
-          doc.setFontSize(13);
-          doc.text('Coordinación de Inglés — Lista de Alumnos', 14, 16);
-
-          doc.setFont('helvetica', 'normal');
-          doc.setFontSize(10);
-          doc.text(`Grupo: ${claveLimpia}`, 14, 22);
-
-          let detalleY = 27;
-          if (infoExtra?.asignatura) {
-            doc.text(`Asignatura: ${infoExtra.asignatura}`, 14, detalleY);
-            detalleY += 5;
-          }
-          if (infoExtra?.docente) {
-            doc.text(`Docente: ${infoExtra.docente}`, 14, detalleY);
-            detalleY += 5;
-          }
-          if (infoExtra?.horario || infoExtra?.espacio) {
-            doc.text(
-              `Horario: ${infoExtra?.horario || '-'}   |   Espacio: ${infoExtra?.espacio || '-'}`,
-              14,
-              detalleY
-            );
-            detalleY += 5;
-          }
-
-          doc.text(`Total de alumnos: ${alumnos.length}`, 14, detalleY);
-
-          autoTable(doc, {
-            startY: detalleY + 4,
-            head: [['#', 'Nombre del Alumno', 'Matrícula', 'División', 'Carrera']],
-            body: alumnos.map((a, i) => [
-              String(i + 1),
-              a.nombre || '-',
-              a.matricula || '-',
-              a.division || '-',
-              a.carrera || '-'
-            ]),
-            styles: { fontSize: 9, cellPadding: 2 },
-            headStyles: { fillColor: [22, 101, 52] }
-          });
-
-          doc.save(`lista_${claveLimpia}.pdf`);
+          this.generarExcel(alumnos, claveLimpia);
         } catch (err) {
-          console.error('Error al generar el PDF:', err);
-          this.errorDescarga = 'No se pudo generar el PDF de la lista.';
+          console.error('Error al generar el Excel:', err);
+          this.errorDescarga = 'No se pudo generar el Excel de la lista.';
         } finally {
           this.descargandoGrupo = '';
           this.cdr.detectChanges();
